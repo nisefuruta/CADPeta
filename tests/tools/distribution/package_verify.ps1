@@ -1,4 +1,4 @@
-# 配布 ZIP を圧縮後に再読し、組立元 staging と内容が一致することを検査する。
+# 圧縮後の ZIP が staging と一致することと、必須ファイルが揃うことを検査する。
 # CAD・Office・署名鍵には触れず、ZIP の構造と収録バイトだけを判定する。
 param(
     [ValidateSet("all", "bundle", "cli", "gui", "compat")]
@@ -11,77 +11,19 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+$dist = Join-Path $repo 'dist'
 if (-not $StagingRoot) { $StagingRoot = Join-Path $repo "dist\staging" }
 if (-not $ArtifactsDir) { $ArtifactsDir = Join-Path $repo "dist\artifacts" }
 
+. (Join-Path $dist 'package_layout.ps1')
+. (Join-Path $dist 'dist_docs.ps1')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-function Get-TargetGroups([string]$value) {
-    if ($value -eq "all") { return @("bundle", "cli", "gui", "compat") }
-    return @($value)
-}
-
 function Get-PackageDefinition([string]$group, [string]$staging, [string]$artifacts, [string]$version) {
-    switch ($group) {
-        "bundle" {
-            return @{
-                Source = Join-Path $staging "bundle"
-                Zip = Join-Path $artifacts "CADPeta-AutoCAD-$version.zip"
-                Required = @(
-                    "bundle-files.txt",
-                    "CADPeta.bundle/PackageContents.xml",
-                    "CADPeta.bundle/Contents/net48/CadPeta.Plugin.Acad.dll",
-                    "CADPeta.bundle/Contents/net48/lang/1041.lang",
-                    "CADPeta.bundle/Contents/net48/lang/1033.lang",
-                    "CADPeta.bundle/Contents/net8/CadPeta.Plugin.Acad.dll",
-                    "CADPeta.bundle/Contents/net8/lang/1041.lang",
-                    "CADPeta.bundle/Contents/net8/lang/1033.lang",
-                    "CADPeta.bundle/Contents/net10/CadPeta.Plugin.Acad.dll",
-                    "CADPeta.bundle/Contents/net10/lang/1041.lang",
-                    "CADPeta.bundle/Contents/net10/lang/1033.lang",
-                    "install.bat", "uninstall.bat", "README-install.txt",
-                    "LICENSE", "THIRD-PARTY-NOTICES.txt"
-                )
-            }
-        }
-        "cli" {
-            return @{
-                Source = Join-Path $staging "cli\pkg"
-                Zip = Join-Path $artifacts "CADPeta-CLI-$version.zip"
-                Required = @(
-                    "cadpeta.exe", "lang/1041.lang", "lang/1033.lang", "README-cli.txt",
-                    "LICENSE", "THIRD-PARTY-NOTICES.txt"
-                )
-            }
-        }
-        "gui" {
-            return @{
-                Source = Join-Path $staging "gui\pkg"
-                Zip = Join-Path $artifacts "CADPeta-GUI-$version.zip"
-                Required = @(
-                    "cadpeta-gui.exe", "lang/1041.lang", "lang/1033.lang", "README-gui.txt",
-                    "LICENSE", "THIRD-PARTY-NOTICES.txt"
-                )
-            }
-        }
-        "compat" {
-            return @{
-                Source = Join-Path $staging "compat"
-                Zip = Join-Path $artifacts "CADPeta-CompatCAD-$version.zip"
-                Required = @(
-                    "ares/2020/CadPeta.Plugin.Ares.dll", "ares/2020/lang/1041.lang", "ares/2020/lang/1033.lang",
-                    "ares/2023/CadPeta.Plugin.Ares.dll", "ares/2023/lang/1041.lang", "ares/2023/lang/1033.lang",
-                    "ares/2024/CadPeta.Plugin.Ares.dll", "ares/2024/lang/1041.lang", "ares/2024/lang/1033.lang",
-                    "ares/2027/CadPeta.Plugin.Ares.dll", "ares/2027/lang/1041.lang", "ares/2027/lang/1033.lang",
-                    "ijcad/CadPeta.Plugin.Ijcad.dll", "ijcad/lang/1041.lang", "ijcad/lang/1033.lang",
-                    "bricscad/CadPeta.Plugin.Bricscad.dll", "bricscad/lang/1041.lang", "bricscad/lang/1033.lang",
-                    "install.bat", "uninstall.bat",
-                    "register.ps1", "unregister.ps1", "compat_common.ps1", "README-compat.txt",
-                    "LICENSE", "THIRD-PARTY-NOTICES.txt"
-                )
-            }
-        }
-        default { throw "未知の配布対象: $group" }
+    return @{
+        Source = Get-DistStagingPath $group $staging
+        Zip = Get-DistZipPath $group $artifacts $version
+        Required = @(Get-RequiredDistPayload $group $dist) + @(Get-DistDocSource $group $dist $repo | ForEach-Object { Split-Path -Leaf $_ })
     }
 }
 
@@ -170,7 +112,7 @@ function Test-OnePackage([string]$group, [hashtable]$definition, [bool]$requireT
 
 function Invoke-PackageVerification([string]$only, [string]$version, [string]$staging, [string]$artifacts,
                                     [bool]$requireTrust = $false) {
-    foreach ($group in Get-TargetGroups $only) {
+    foreach ($group in Get-DistPackageGroups $only) {
         Test-OnePackage $group (Get-PackageDefinition $group $staging $artifacts $version) $requireTrust
     }
 }
@@ -182,7 +124,7 @@ function Write-FixtureFile([string]$root, [string]$relative, [string]$content = 
 }
 
 function New-SelfTestFixture([string]$staging, [string]$artifacts, [string]$version) {
-    foreach ($group in Get-TargetGroups "all") {
+    foreach ($group in Get-DistPackageGroups "all") {
         $def = Get-PackageDefinition $group $staging $artifacts $version
         New-Item -ItemType Directory -Force $def.Source | Out-Null
         foreach ($required in $def.Required) {
@@ -205,6 +147,17 @@ function Invoke-SelfTest {
     try {
         New-SelfTestFixture $staging $artifacts "9.9.9"
         Invoke-PackageVerification "all" "9.9.9" $staging $artifacts $true
+        $compat = Get-PackageDefinition "compat" $staging $artifacts "9.9.9"
+        $missingPlugin = 'ares/2025/CadPeta.Plugin.Ares.dll'
+        Remove-Item -LiteralPath (Join-Path $compat.Source $missingPlugin)
+        Compress-Archive -Path (Join-Path $compat.Source "*") -DestinationPath $compat.Zip -Force
+        $missingPluginError = $null
+        try { Invoke-PackageVerification "compat" "9.9.9" $staging $artifacts $true }
+        catch { $missingPluginError = $_.Exception.Message }
+        if ($missingPluginError -ne "[compat] 必須ファイルが ZIP にない: $missingPlugin") {
+            throw "自己試験失敗: ZIP と staging の両方で 2025 用 DLL が欠けている状態を拒否しなかった ($missingPluginError)"
+        }
+        Write-Host "[selftest] 2025 用 DLL の欠落検出 OK"
         Set-Content -LiteralPath (Join-Path $staging "cli\pkg\README-cli.txt") -Value "改変" -Encoding UTF8
         $rejected = $false
         try { Invoke-PackageVerification "cli" "9.9.9" $staging $artifacts $true }

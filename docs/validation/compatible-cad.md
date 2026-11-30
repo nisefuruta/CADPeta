@@ -1,5 +1,60 @@
 # 検証記録: 互換CAD 印刷経路
 
+## ARES Commander への対応と、ARES の自動読み込みの Add-Ins への統一（2026-11-27）
+
+レジストリに書き込めない環境でもインストールできるよう、install.bat は ARES の全部の版を profile.xml の Add-Ins（applications グループ）に
+ローダ LISP を足す形で登録するように変えた。1.1.0 までが ARES 2024 以降のレジストリ（`HKCU\SOFTWARE\Graebert GmbH\ARES Standard <版>\Applications\CADPeta`）に
+書いた登録は、インストールとアンインストールで削除する。ARES Commander は、Graebert の資料にある名前（レジストリの `ARES Commander <版>`、
+%AppData% の `ARES Commander Edition x64`）で扱い、製品・版・内部版番号はアンインストールの情報（表示名 `ARES <製品> <版> x64` と DisplayVersion）から読む。
+本機の ARES Standard 2020・2023・2024・2027 の 4 版で、DisplayVersion は %AppData% の内部版番号のフォルダ名と一致した。ARES Commander は本機に無く、確かめていない。
+
+ARES 2020・2023 では、Add-Ins の LISP の中で (command) を実行すると、`._REDRAW` だけでも、一覧で後に並ぶ項目が実行されなかった。
+ARES 2027 では後の項目も実行された。読み込みを後回しにする方法は、ARES 2023 では `vla-SendCommand` で予約した式も `S::STARTUP` も
+すべての項目の後に実行され、ARES 2020 では関数はあるがどちらも実行されなかった。ローダは、2023 以降は `vla-SendCommand` で読み込みを予約し、
+2020 はその場で読み込む（一覧の最後に足す）。本機の ARES 2020 には TablePort のローダ（その場で (command) を実行する）が先に並んでおり、
+CADPeta の項目は実行されなかった。
+
+同じ日に、ARES 2023 で `vla-SendCommand` で予約するローダの後ろに (command) を実行する LISP を置くと、予約した読み込みは一度も実行されなかった。
+ローダは図面ごとに実行されたが、ARES は「オプション指定>>」で入力を待ったままになり、PETA は動かなかった。並び順を逆にしても読み込まれない。
+そこで、Add-Ins の項目に DLL を直接登録する形を確かめた。ARES の実行ファイルの文字列から、項目の種類に FRX・LISP・DLL・TX があり、
+.NET の API に managed の印（`CFxAppInfo_IsManaged`）があることを確かめ、`type="DLL"`・`managed="true"` で CadPeta.Plugin.Ares.dll を登録した。
+ARES 2023・2027 では、この項目の前に (command)（`._SETVAR` で値を設定し直すだけのもの）を実行する LISP を置いても、
+`peta_option_smoke_compat.ps1 -SkipPluginLoad -CaseName a` が合格し、前の LISP も図面ごとに実行された。ARES 2020 は、前の LISP を置かなくても、この項目から読み込まなかった。
+ところが ARES 2027 で同じ登録のまま 2 回続けて起動すると、1 回目の終了のときに ARES が profile.xml を書き直してこの項目を消し、
+2 回目の起動では CADPeta が読み込まれず、PETA の試験は不合格になった。LISP の項目は終了の後も残る。
+Graebert のヘルプは Add-Ins に載せられる種類を TX・FRX・LISP としており、.NET の DLL は 1 回読み込まれても保存されない。
+そのため install.bat はローダ LISP の登録のままにし、ARES 2023 でほかのアドインの (command) に止められることは README-compat.txt に書いた。
+
+修正した install.bat で 2020・2023・2027 にインストールし（`-AresYear` で版を指定。2024 の profile.xml は変わらなかった）、
+`peta_option_smoke_compat.ps1 -SkipPluginLoad -CaseName a` が 3 版とも合格した。PromptTrace の `Plugin.Load` はインストール先の
+`CADPeta\<版>\CadPeta.Plugin.Ares.dll` を指した。2020 は確認の間だけ TablePort の項目を外した。図面を 2 つ開いても読み込みは 1 回で、
+コマンドラインの最後の行は「ロードに成功しました」か「件ロード済み」だった（2020 は画面で確認）。2027 で、ローダの後ろに置いた記録用の LISP が図面ごとに実行された。
+アンインストールは profile.xml の項目とフォルダを削除し、最後に 4 版の profile.xml を試験の前のバイト列へ戻した。
+インストールした ARES 2027 で、`-SkipPluginLoad` を付けない `peta_option_smoke_compat.ps1 -CaseName a` も合格した。
+試験はスタートアップの登録を外してビルドした DLL を読み込み、終了後に profile.xml を戻した（証跡の `AUTOLOAD suspended` と `PROFILE restored`）。
+
+同じ日に、レビューの指摘に沿ってインストーラーを作り直した。profile.xml を XML として読み書きし（値のエスケープ、改行と BOM を保つ）、
+ローダは読み込みのコマンドが失敗・中断しても *error* で FILEDIA を戻す形にした。ARES 2027・2020 で、XmlWriter で保存した profile.xml を ARES が読み、
+この形のローダで読み込むことを先に確かめた（空要素は `<setting … />` の形になり、宣言の encoding は小文字になる）。
+作り直した install.bat で 2020・2023・2027 にインストールすると、2027 の profile.xml は LF のまま、2020・2023 は CRLF のままだった。
+3 版とも `peta_option_smoke_compat.ps1 -SkipPluginLoad -CaseName a` が合格し、インストール先の DLL を読み込んだ。
+2023・2027 では CADPeta の後ろに置いた記録用の LISP が図面ごとに実行され、読み込みの後の FILEDIA は試験の前の値（2020 は 0、2023・2027 は 1）だった。
+uninstall.bat は 3 版の項目とフォルダを削除した。
+
+ローダ LISP は DLL のパスを文字列で書くので、利用者の名前に日本語を含む環境を想定して、日本語を含むパスを確かめた。
+%AppData%\ARES Standard Edition x64\CADPeta-日本語テスト\フォルダ\<版>\ に DLL を置き、`register.ps1 -DllPath` で 2020・2023・2027 に登録した。
+この登録はインストール先へコピーしないので、読み込める DLL はこのフォルダのものだけである。
+3 版とも `peta_option_smoke_compat.ps1 -SkipPluginLoad -CaseName a` が合格した。最後に unregister.ps1 で削除し、profile.xml を試験の前のバイト列へ戻した。
+
+ARES Commander 2027（27.2.3142）は、利用者の別の PC で、install.bat が %AppData%\ARES Commander Edition x64 の内部版番号のフォルダ 27.2.3142 の
+profile.xml に登録した（アンインストールの情報の DisplayVersion とフォルダの名前が一致した）。ARES Commander をインストールしてから一度も起動していない間は、
+プロファイルが無いので install.bat は何も変えずに止まった（そのとき同じ PC の ARES Standard 2024・2027 にも登録されなかったので、一度も起動していない製品は警告で知らせて、ほかの製品には登録するように直した）。ARES Commander の起動中の uninstall.bat も、何も変えずに止まった。
+
+ARES 2024 はライセンスの制約で起動しないので、Add-Ins への登録で読み込まれるか、`vla-SendCommand` で予約した読み込みが実行されるかを確かめていない。
+1.1.0 までの ARES 2024 は、実機で読み込みを確認したレジストリの登録を使っていた。
+
+ARES 2027 は、実機の試験の最初の 1 回で QUIT の後に応答しなくなり、試験が起動したプロセスを照合して終了した。その後の 9 回は正常に終了し、繰り返さなかった。
+
 ## 画面の接続が切れているときの ARES（2026-10-25）
 
 利用者のセッションがリモート デスクトップの切断の状態のとき、ARES は画面を Standard VGA の扱いにし、起動の途中で「ドライバが対応していません」（ビデオ カード ドライバ … Standard VGA: Insufficent support for OpenGL …）を出して、閉じるまで COM の呼び出しに応答しなかった。

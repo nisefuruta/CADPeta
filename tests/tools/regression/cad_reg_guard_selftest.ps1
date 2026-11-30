@@ -33,7 +33,7 @@ function New-Fixture {
     [IO.File]::WriteAllText((Join-Path $awsRoot 'P\Profile.aws'), 'profile-before')
 }
 
-function New-TestSnapshot { Get-CadRegSnapshot -Roots @($testRoot) -AwsRoots @($awsRoot) -RecordPath $record }
+function New-TestSnapshot { Get-CadRegSnapshot -Roots @($testRoot) -AwsRoots @($awsRoot) -RecordPath $record -InstallRoots @() }
 
 function Assert-Original([string]$label) {
     $g = Get-Item -LiteralPath $general
@@ -189,7 +189,7 @@ Start-Sleep -Seconds 300
     $freshRoot = "HKCU:\Software\CADPeta\Tests\CadRegGuardFresh_$PID"
     if (Test-Path -LiteralPath $freshRoot) { Remove-Item -LiteralPath $freshRoot -Recurse -Force }
     $freshRecord = Join-Path $work 'record\fresh.reg.txt'
-    $fresh = Get-CadRegSnapshot -Roots @($freshRoot) -AwsRoots @() -RecordPath $freshRecord
+    $fresh = Get-CadRegSnapshot -Roots @($freshRoot) -AwsRoots @() -RecordPath $freshRecord -InstallRoots @()
     New-Item -Path (Join-Path $freshRoot 'R26.0\FixedProfile\General Configuration') -Force | Out-Null
     New-ItemProperty -Path (Join-Path $freshRoot 'R26.0\FixedProfile\General Configuration') -Name FileDialog -Value 0 -PropertyType DWord | Out-Null
     New-ItemProperty -Path $freshRoot -Name CurVer -Value 'R26.0' -PropertyType String | Out-Null

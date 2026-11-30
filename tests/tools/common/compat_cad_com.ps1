@@ -584,7 +584,7 @@ function Stop-CadSessionProcesses($ownedProcess, [int]$exitTimeoutSeconds, [obje
 # （Graebert のヘルプ「Controlling Safety Options Against Malicious Files」、配下のフォルダは 2020・2024・2027 で実測）。
 # 信頼するフォルダが分からない製品は $null を返し、呼び出し側は DLL をそのまま読み込む。
 function Get-CompatTrustedPluginRoot([string]$product) {
-  if ($product -like "Ares*") { return Join-Path $env:APPDATA "ARES Standard Edition x64" }
+  if ($CompatProducts[$product].PluginKind -eq "Ares") { return Get-AresAppDataRoot $CompatInstallContext $CompatAresEdition }
   return $null
 }
 
@@ -653,10 +653,12 @@ function Remove-CompatPluginStage($stage, [ref]$cleanupFailures) {
 
 # 互換 CAD がインストール済みの CADPeta を起動時に自動で読み込む登録のキー。登録があると、同じ名前の
 # アセンブリを後から読み込めず、試験はビルドした DLL ではなくインストール済みの DLL を試験してしまう。
-# ARES 2024 以降は HKCU の Applications に登録する（2023 以前は profile.xml のスタートアップで、Suspend-CompatProfileAutoload が扱う）。
+# ARES 2024 以降は、v1.1.0 までの install.bat が HKCU の Applications に登録した（今の install.bat は全部の版を profile.xml のスタートアップに登録し、
+# Suspend-CompatProfileAutoload が扱う。前の版の登録が残っている PC でも試験できるよう、レジストリの登録も外す）。
 function Get-CompatAutoloadKey([string]$product) {
-  if ($product -match '^Ares(\d{4})$' -and [int]$Matches[1] -ge 2024) {
-    return "HKCU:\Software\Graebert GmbH\ARES Standard $($Matches[1])\Applications\CADPeta"
+  $year = Get-CompatProfileAutoloadYear $product
+  if ($year -and [int]$year -ge 2024) {
+    return Get-AresLegacyRegistrationKey $CompatInstallContext $CompatAresEdition $year
   }
   return $null
 }
@@ -759,14 +761,24 @@ function Restore-CompatAutoloadBackup([string]$key, [string]$backupFile) {
   return @(Restore-CompatAutoloadCore $key $backupFile $null)
 }
 
-# ARES 2023 以前は、インストール済みの CADPeta を profile.xml のスタートアップ（applications の load_cadpeta.lsp）で読み込む。
-# 登録を外す処理（Remove-CadPetaFromProfile）と profile.xml の探し方（Get-AresProfileXmls）は、配布物の register.ps1・unregister.ps1 と共有する
+# ARES は、インストール済みの CADPeta を profile.xml のスタートアップ（applications の load_cadpeta.lsp）で読み込む。
+# 登録の見分け方と外し方（Get-CadPetaProfileItems・Remove-CadPetaProfileItems）と profile.xml の探し方（Get-AresProfileXmls）は、
+# 配布物の register.ps1・unregister.ps1 と共有する。外部の場所は本物（New-CompatContext）を使う
 . (Join-Path $PSScriptRoot "..\..\..\dist\compat\compat_common.ps1")
+$CompatInstallContext = New-CompatContext $compatDefaultAppName ""
+# 試験する ARES の製品（$CompatProducts の ARES の行は、どれも ARES Standard の実行ファイル）
+$CompatAresEdition = "Standard"
 
 # profile.xml を扱う ARES の年。ARES 以外は $null
 function Get-CompatProfileAutoloadYear([string]$product) {
-  if ($product -match '^Ares(\d{4})$') { return $Matches[1] }
+  $info = $CompatProducts[$product]
+  if ($null -ne $info -and $info.PluginKind -eq "Ares") { return $info.AresYear }
   return $null
+}
+
+# profile.xml に CADPeta の起動時の登録（項目の判定は配布物の Get-CadPetaProfileItems と同じ）があるか
+function Test-CompatProfileHasCadPeta([string]$path) {
+  return (@(Get-CadPetaProfileItems (Read-AresProfile $path) $CompatInstallContext.AppName "").Count -gt 0)
 }
 
 # profile.xml のバックアップのフォルダ。戻せなかったときに compat_autoload_restore.ps1 で戻せるように、決まった場所に置く
@@ -774,7 +786,7 @@ function Get-CompatProfileBackupDir([string]$product) {
   Join-Path $env:LOCALAPPDATA "CadPeta-e2e\autoload-backup\$product.profile"
 }
 
-# ARES の profile.xml を試験の前の内容へ戻せるようにし、スタートアップの load_cadpeta.lsp（2023 以前の登録）を試験の間だけ外す。
+# ARES の profile.xml を試験の前の内容へ戻せるようにし、スタートアップの load_cadpeta.lsp を試験の間だけ外す。
 # ARES は終了時に profile.xml を書き直し、最後に読み込んだ DLL のフォルダ（lastapploadfolder）などを残すので、登録の有無に
 # かかわらず全体を $backupDir へコピーし、元の場所と登録の有無を paths.txt に書いてから、戻すための状態を $stateRef へ入れて
 # 登録を外す（外す途中で失敗しても、呼び出し側の finally の Resume-CompatProfileAutoload で戻せる）。前回のバックアップが
@@ -796,7 +808,7 @@ function Suspend-CompatProfileAutoload([string[]]$profileXmls, [string]$backupDi
     for ($i = 0; $i -lt $targets.Count; $i++) {
       $partial = Join-Path $partialDir "$i.xml"
       Copy-Item -LiteralPath $targets[$i] -Destination $partial
-      $entries.Add(@{ Path = $targets[$i]; Backup = (Join-Path $backupDir "$i.xml"); HadStartup = ([IO.File]::ReadAllText($partial) -match 'load_cadpeta\.lsp') })
+      $entries.Add(@{ Path = $targets[$i]; Backup = (Join-Path $backupDir "$i.xml"); HadStartup = (Test-CompatProfileHasCadPeta $partial) })
     }
     [IO.File]::WriteAllLines((Join-Path $partialDir 'paths.txt'), [string[]]@($entries | ForEach-Object { "$([IO.Path]::GetFileName($_.Backup))|$([int]$_.HadStartup)|$($_.Path)" }), [Text.UTF8Encoding]::new($false))
     [IO.Directory]::Move($partialDir, $backupDir)
@@ -808,8 +820,10 @@ function Suspend-CompatProfileAutoload([string[]]$profileXmls, [string]$backupDi
   foreach ($entry in $entries) {
     Write-Evidence "PROFILE saved=$($entry.Path) backup=$($entry.Backup)"
     if (-not $entry.HadStartup) { continue }
-    [void](Remove-CadPetaFromProfile $entry.Path)
-    if ([IO.File]::ReadAllText($entry.Path) -match 'load_cadpeta\.lsp') { throw "スタートアップの登録を外せませんでした: $($entry.Path)" }
+    $profile = Read-AresProfile $entry.Path
+    [void](Remove-CadPetaProfileItems $profile $CompatInstallContext.AppName "")
+    Save-AresProfile $profile
+    if (Test-CompatProfileHasCadPeta $entry.Path) { throw "スタートアップの登録を外せませんでした: $($entry.Path)" }
     Write-Evidence "AUTOLOAD suspended profile=$($entry.Path)"
   }
 }
@@ -822,7 +836,7 @@ function Restore-CompatProfileCore($entries, [string]$backupDir) {
       Copy-Item -LiteralPath $entry.Backup -Destination $entry.Path -Force
       if ((Get-FileSha256Shared $entry.Path) -ne (Get-FileSha256Shared $entry.Backup)) { $errors.Add("戻した profile.xml がバックアップと一致しません: $($entry.Path)") }
       # 外した登録が戻ったことも確かめる（バックアップが壊れていれば、一致しても登録が戻らない）
-      elseif ($entry.HadStartup -and [IO.File]::ReadAllText($entry.Path) -notmatch 'load_cadpeta\.lsp') { $errors.Add("戻した profile.xml にスタートアップの登録がありません: $($entry.Path)") }
+      elseif ($entry.HadStartup -and -not (Test-CompatProfileHasCadPeta $entry.Path)) { $errors.Add("戻した profile.xml にスタートアップの登録がありません: $($entry.Path)") }
     } catch {
       $errors.Add("profile.xml を戻せませんでした: $($entry.Path): $($_.Exception.Message)")
     }
@@ -849,7 +863,7 @@ function Restore-CompatProfileBackup([string]$backupDir) {
   return @(Restore-CompatProfileCore $entries $backupDir)
 }
 
-# 製品の自動読み込みの登録を外す（試験のスクリプトの入口）。ARES 2024 以降はレジストリの登録を外す。ARES は全部の版で profile.xml を保存し、2023 以前はそのスタートアップの登録を外す。
+# 製品の自動読み込みの登録を外す（試験のスクリプトの入口）。ARES 2024 以降は前の版のレジストリの登録を外す。ARES は全部の版で profile.xml を保存し、そのスタートアップの登録を外す。
 # 登録が無い製品でも、前回のバックアップの検査は行う。状態は途中で失敗しても $stateRef に残し、Resume-CompatProductAutoload で戻す。
 # 最初にインストール先（$InstallRoots。既定は Get-CadPetaInstallRoots）のファイルの名前と内容を記録し、Resume-CompatProductAutoload で比べる。
 # 読めないファイルがあれば、何も変えずに例外で止まる。-KeepAutoload は、インストール済みの CADPeta を試験する実行のためのもので、
@@ -880,7 +894,13 @@ function Suspend-CompatProductAutoload([string]$product, [ref]$stateRef, [string
   $profile = $null
   try {
     # if の式は空の配列を $null にするので、全体を @() で包む
-    $xmls = @(if ($year) { Get-AresProfileXmls $year })
+    # 試験する ARES は Standard だけ（$CompatProducts）。アンインストールの情報が無ければ、登録を外せたか分からないので止まる
+    $xmls = @()
+    if ($year) {
+      $installs = @(Get-AresInstalls $CompatInstallContext | Where-Object { $_.Edition -eq $CompatAresEdition -and $_.Year -eq $year })
+      if ($installs.Count -eq 0) { throw "ARES $CompatAresEdition $year のアンインストールの情報が見つからないので、インストール済みの CADPeta の登録を外せない" }
+      $xmls = @($installs | ForEach-Object { Get-AresProfileXmls $CompatInstallContext $_ })
+    }
     Suspend-CompatProfileAutoload $xmls (Get-CompatProfileBackupDir $product) ([ref]$profile)
   }
   finally { $state.Profile = $profile }

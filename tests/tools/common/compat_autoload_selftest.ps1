@@ -90,7 +90,7 @@ try {
   if (Test-Path -LiteralPath $backup) { throw '5: 戻した後もバックアップが残っている' }
   $checked.Add('戻すだけの処理は、バックアップから戻して一致を確かめ、バックアップを消す')
 
-  # ARES 2023 以前: profile.xml の applications のスタートアップに登録した load_cadpeta.lsp を外して戻す
+  # ARES: profile.xml の applications のスタートアップに登録した load_cadpeta.lsp を外して戻す
   $profileDir = Join-Path $backupDir 'profiles\__unnamed profile__'
   New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
   $profileXml = Join-Path $profileDir 'profile.xml'
@@ -119,7 +119,20 @@ try {
   if (Test-Path -LiteralPath $profileBackup) { throw '6: 戻した後もバックアップが残っている' }
   $checked.Add('profile.xml の load_cadpeta.lsp の登録だけを外し、CAD が実行中に書き換えても、戻すと元のバイト列になってバックアップが消える')
 
-  # 7. 登録が無い profile.xml（ARES 2024 以降）: 中身は変えずにバックアップし、CAD が実行中に書き換えた値
+  # 6b. バックアップから戻しても登録が戻らない（バックアップの中身が壊れた）とき: 失敗の一覧に入れ、バックアップを残す
+  $state = $null; Suspend-CompatProfileAutoload @($profileXml) $profileBackup ([ref]$state)
+  $savedBackup = [IO.File]::ReadAllBytes($state.Entries[0].Backup)
+  [IO.File]::WriteAllText($state.Entries[0].Backup, [IO.File]::ReadAllText($profileXml))
+  $failures = @(); Resume-CompatProfileAutoload $state ([ref]$failures)
+  if (($failures -join ' ') -notmatch 'スタートアップの登録がありません') { throw "6b: 登録が戻らないことを失敗にしない: $($failures -join '; ')" }
+  if (-not (Test-Path -LiteralPath $profileBackup)) { throw '6b: 戻せなかったのにバックアップを消した' }
+  [IO.File]::WriteAllBytes($state.Entries[0].Backup, $savedBackup)
+  $failures = @(); Resume-CompatProfileAutoload $state ([ref]$failures)
+  if ($failures.Count -ne 0) { throw "6b: バックアップを直した後に戻せない: $($failures -join '; ')" }
+  Assert-ProfileOriginal '6b'
+  $checked.Add('バックアップから戻しても登録が戻らないときは、失敗の一覧に入れてバックアップを残す')
+
+  # 7. 登録が無い profile.xml（CADPeta をインストールしていない ARES）: 中身は変えずにバックアップし、CAD が実行中に書き換えた値
   #    （最後に読み込んだ DLL のフォルダ lastapploadfolder など）も、戻すと元のバイト列になる
   $noEntry = Join-Path $backupDir 'profiles\other\profile.xml'
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $noEntry) | Out-Null
@@ -135,7 +148,7 @@ try {
   if (Test-Path -LiteralPath $profileBackup) { throw '7: 戻した後もバックアップが残っている' }
   $checked.Add('load_cadpeta.lsp の登録が無い profile.xml は中身を変えず、CAD が実行中に書き換えても元のバイト列へ戻す')
 
-  # 7b. profile.xml が 1 つも無い（ARES 2024 以降の製品）: 何もせず、バックアップも作らない
+  # 7b. profile.xml が 1 つも無い（一度も起動していない ARES、ARES 以外の製品）: 何もせず、バックアップも作らない
   foreach ($none in @(@(), $null)) {
     $state = $null; Suspend-CompatProfileAutoload $none $profileBackup ([ref]$state)
     if (Test-Path -LiteralPath $profileBackup) { throw '7b: profile.xml が無いのにバックアップを作った' }

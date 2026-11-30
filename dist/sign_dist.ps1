@@ -19,7 +19,7 @@
 # 同じ staging への同時の実行は、staging\sign.lock を排他で開いて止める（別の実行が開いていれば、何も変えずに止まる）。
 #
 # 署名対象は自作アセンブリ（CadPeta.*.dll）、cadpeta.exe、cadpeta-gui.exe、および互換 CAD 用
-# セットアップスクリプト（compat の register.ps1／unregister.ps1）。第三者 DLL
+# セットアップスクリプト（compat の .ps1）。第三者 DLL
 # （PdfPig・System.* 等）と install.bat／uninstall.bat は署名しない（.bat は Authenticode の
 # 署名機構が Windows に無い）。同一バイト列の自作アセンブリが複数の製品・TFM フォルダに
 # ある場合は代表だけを署名し、署名済みバイト列を各配置先へ複製する。
@@ -61,20 +61,16 @@ $staging = Join-Path $dist "staging"
 $artifacts = Join-Path $dist "artifacts"
 # 署名しない同梱ファイルの定義（build_dist.ps1 と共通）
 . (Join-Path $PSScriptRoot "dist_docs.ps1")
-# 署名する自作のファイルの定義と内容の記録（build_dist.ps1 と共通）
+# 署名するファイルの記録と配布物の定義（build_dist.ps1 と共通）
 . (Join-Path $PSScriptRoot "sign_record.ps1")
 # 実行の確認（-WhatIf と -Confirm。E2E と共通）
 . (Join-Path $PSScriptRoot "script_confirm.ps1")
-$groups = if ($Only -eq "all") { @("bundle", "cli", "gui", "compat") } else { @($Only) }
-$stagingRoots = @{
-    bundle = Join-Path $staging "bundle"
-    cli = Join-Path $staging "cli\pkg"
-    gui = Join-Path $staging "gui\pkg"
-    compat = Join-Path $staging "compat"
-}
+$groups = @(Get-DistPackageGroups $Only)
+$stagingRoots = @{}
 # -Only all は4配布物すべてを署名する契約である。一部だけの staging を警告で通すと、
 # 「all 成功」に見える部分リリースを作れるため、署名環境の確認より先に不足を確定させる。
 foreach ($g in $groups) {
+    $stagingRoots[$g] = Get-DistStagingPath $g $staging
     if (-not (Test-Path -LiteralPath $stagingRoots[$g] -PathType Container)) {
         throw "署名対象 $g の staging が無い: $($stagingRoots[$g])。build_dist.ps1 -Only $Only を先に実行すること"
     }
@@ -88,6 +84,9 @@ if (-not $NoReZip) {
     $builtVersion = $builtLine.Substring("Version: ".Length)
     if (-not $Version) { $Version = $builtVersion }
     elseif ($Version -ne $builtVersion) { throw "署名引数の版 ($Version) が組立時 manifest の版 ($builtVersion) と違う。何も署名していない" }
+    # 同じ版番号でも、旧 staging には現行の配布に必要なファイルがないことがある。
+    try { foreach ($g in $groups) { Assert-RequiredStagingFiles $g $stagingRoots[$g] $dist } }
+    catch { throw "署名と ZIP の再生成を始める前に中止しました。組み立てに使った dist の sign_dist.ps1 を実行してください。$($_.Exception.Message)" }
 }
 # 同じ staging への同時の実行を止める。署名の終わりまで staging\sign.lock を排他で開いたままにし、別の実行が開いていれば何も変えずに止まる。
 # -WhatIf はロックを取らず作らず、別の実行が開いているかを確かめるだけにする。
@@ -292,26 +291,9 @@ try {
     }
 
     New-Item -ItemType Directory -Force $artifacts | Out-Null
-    function Test-CompatComplete {
-        # 3製品そろってはじめて配布 zip とする（部分 zip を配布物に見せない）
-        $c = Join-Path $staging "compat"
-        $need = @("ares", "ijcad", "bricscad")
-        foreach ($p in $need) { if (-not (Test-Path (Join-Path $c $p))) { return $false } }
-        (Test-Path (Join-Path $c "register.ps1"))
-    }
     function ReZip([string]$grp) {
-        switch ($grp) {
-            "bundle" { $src = Join-Path $staging "bundle"; $zip = Join-Path $artifacts "CADPeta-AutoCAD-$Version.zip" }
-            "cli" { $src = Join-Path $staging "cli\pkg"; $zip = Join-Path $artifacts "CADPeta-CLI-$Version.zip" }
-            "gui" { $src = Join-Path $staging "gui\pkg"; $zip = Join-Path $artifacts "CADPeta-GUI-$Version.zip" }
-            "compat" {
-                if (-not (Test-CompatComplete)) {
-                    Write-Host "[sign] compat は3製品そろっていないため zip を作らない（ARES のみ等）。署名は済み。" -ForegroundColor Yellow
-                    return
-                }
-                $src = Join-Path $staging "compat"; $zip = Join-Path $artifacts "CADPeta-CompatCAD-$Version.zip"
-            }
-        }
+        $src = $stagingRoots[$grp]
+        $zip = Get-DistZipPath $grp $artifacts $Version
         if (-not (Test-Path $src)) { throw "署名済み ZIP の組立元が無い: $src" }
         # リリース関門: 署名の信頼登録ファイル（公開 .cer と手順 txt）の同梱を必須にする。
         # build_dist.ps1 は証明書未用意なら同梱をスキップするため、未署名リリースだけでなく
@@ -365,12 +347,6 @@ try {
         if ($builtVersion.Substring("Version: ".Length) -ne $Version) {
             throw "組立時 manifest の Version ($builtVersion) と署名引数 ($Version) が一致しない"
         }
-        $zipMap = @{
-            bundle = Join-Path $artifacts "CADPeta-AutoCAD-$Version.zip"
-            cli = Join-Path $artifacts "CADPeta-CLI-$Version.zip"
-            gui = Join-Path $artifacts "CADPeta-GUI-$Version.zip"
-            compat = Join-Path $artifacts "CADPeta-CompatCAD-$Version.zip"
-        }
         $lines = @(
             $head
             "生成日時: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
@@ -389,7 +365,7 @@ try {
         }
         $lines += ""
         foreach ($g in $groups) {
-            $zip = $zipMap[$g]
+            $zip = Get-DistZipPath $g $artifacts $Version
             if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "最終 ZIP が無い: $zip" }
             $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
             $lines += "$(Split-Path -Leaf $zip)  SHA256:$hash"

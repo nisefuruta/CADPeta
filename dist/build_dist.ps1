@@ -43,7 +43,7 @@ elseif ($Version -ne $appVersion) { throw "-Version ($Version) が PackageConten
 . (Join-Path $PSScriptRoot "dll_path_check.ps1")
 # プラグインのビルドの定義（build_e2e.ps1 と共有する。dist_build.ps1）
 . (Join-Path $PSScriptRoot "dist_build.ps1")
-# 署名する自作のファイルの定義と内容の記録（sign_dist.ps1 と共通。sign_record.ps1）
+# 署名する自作のファイルの記録と配布の構成（sign_dist.ps1 と共通。sign_record.ps1 が package_layout.ps1 を読み込む）
 . (Join-Path $PSScriptRoot "sign_record.ps1")
 
 # 実行時に再配布する DLL に AutoCAD/互換CAD の参照アセンブリが混入していないことを機械検査する
@@ -71,18 +71,17 @@ function New-CleanDir([string]$p) {
 # 言語カタログ（コマンドライン文言の ja/en。src/CadPeta.UseCases/lang/ が原本）。
 # プラグインは DLL の隣の lang フォルダを実行時に読む。CLI/GUI の文言切替は未対応だが、
 # 収録物は4種 zip で共通に揃える。入れ忘れは配布事故なので実在を必須検査する。
-$langFiles = @("1041.lang", "1033.lang")
 function Copy-LangFiles([string]$srcLangDir, [string]$dstRoot, [string]$label) {
     $dstLang = Join-Path $dstRoot "lang"
     New-Item -ItemType Directory -Force $dstLang | Out-Null
-    foreach ($lang in $langFiles) {
+    foreach ($lang in $DistLangFiles) {
         $src = Join-Path $srcLangDir $lang
         if (-not (Test-Path $src)) { throw "[$label] 言語カタログの複製元が無い: $src" }
         Copy-Item $src $dstLang
     }
 }
 function Assert-LangFiles([string]$dir, [string]$label) {
-    foreach ($lang in $langFiles) {
+    foreach ($lang in $DistLangFiles) {
         if (-not (Test-Path (Join-Path $dir "lang\$lang"))) { throw "[$label] 言語カタログ lang\$lang が zip 内容に無い" }
     }
 }
@@ -132,7 +131,8 @@ function Build-Bundle {
     Invoke-DistBuild $proj $Config
 
     $tfmMap = @{ "net48" = "net48"; "net8" = "net8.0-windows"; "net10" = "net10.0-windows" }
-    $bundleStage = Join-Path $staging "bundle\CADPeta.bundle"
+    $zipRoot = Get-DistStagingPath "bundle" $staging
+    $bundleStage = Join-Path $zipRoot "CADPeta.bundle"
     New-CleanDir $bundleStage
     Copy-Item (Join-Path $dist "bundle\CADPeta.bundle\PackageContents.xml") $bundleStage
 
@@ -154,12 +154,11 @@ function Build-Bundle {
     }
 
     # bundle と並べる install/uninstall/README/ライセンス/信頼登録ファイル
-    $zipRoot = Join-Path $staging "bundle"
     Copy-DistDocs "bundle" $zipRoot $dist $root | Out-Null
     Write-BundleFileList $zipRoot
 
     New-Item -ItemType Directory -Force $artifacts | Out-Null
-    $zip = Join-Path $artifacts "CADPeta-AutoCAD-$Version.zip"
+    $zip = Get-DistZipPath "bundle" $artifacts $Version
     if (Test-Path $zip) { Remove-Item $zip -Force }
     Compress-Archive -Path "$zipRoot\*" -DestinationPath $zip
     $mb = Get-FileSizeMb $zip
@@ -194,7 +193,7 @@ function Build-Cli {
         throw "[cli] self-contained のランタイムが混入している（fd のはずが: $($runtimeDlls.Name -join ', ')）"
     }
 
-    $zipRoot = Join-Path $staging "cli\pkg"
+    $zipRoot = Get-DistStagingPath "cli" $staging
     New-CleanDir $zipRoot
     Copy-Item $exe $zipRoot
     Copy-LangFiles (Join-Path $root "src\CadPeta.UseCases\lang") $zipRoot "cli"
@@ -202,7 +201,7 @@ function Build-Cli {
     Copy-DistDocs "cli" $zipRoot $dist $root | Out-Null
 
     New-Item -ItemType Directory -Force $artifacts | Out-Null
-    $zip = Join-Path $artifacts "CADPeta-CLI-$Version.zip"
+    $zip = Get-DistZipPath "cli" $artifacts $Version
     if (Test-Path $zip) { Remove-Item $zip -Force }
     Compress-Archive -Path "$zipRoot\*" -DestinationPath $zip
     $exeMb = Get-FileSizeMb $exe
@@ -229,14 +228,14 @@ function Build-Gui {
         Where-Object { $_.Name -in @("coreclr.dll", "clrjit.dll", "System.Private.CoreLib.dll") }
     if ($runtimeDlls) { throw "[gui] self-contained ランタイムが混入している: $($runtimeDlls.Name -join ', ')" }
 
-    $zipRoot = Join-Path $staging "gui\pkg"
+    $zipRoot = Get-DistStagingPath "gui" $staging
     New-CleanDir $zipRoot
     Copy-Item $exe $zipRoot
     Copy-LangFiles (Join-Path $root "src\CadPeta.UseCases\lang") $zipRoot "gui"
     Assert-LangFiles $zipRoot "gui"
     Copy-DistDocs "gui" $zipRoot $dist $root | Out-Null
     New-Item -ItemType Directory -Force $artifacts | Out-Null
-    $zip = Join-Path $artifacts "CADPeta-GUI-$Version.zip"
+    $zip = Get-DistZipPath "gui" $artifacts $Version
     if (Test-Path $zip) { Remove-Item $zip -Force }
     Compress-Archive -Path "$zipRoot\*" -DestinationPath $zip
     $exeMb = Get-FileSizeMb $exe
@@ -247,33 +246,22 @@ function Build-Gui {
 # ---------------- 互換CAD ----------------
 function Build-Compat {
     Require-Notices
-    # ARES は年式でホストランタイムと SDK アセンブリ名が異なる（2020/2023/2024=.NET Framework
-    # 4.8 ビルド・SDK は AresSdkYearNet48 で切替、2027=.NET 8）。年式ごとに正しいペイロードが
-    # 要るため ares\<年> のサブフォルダへ分ける（register.ps1 が製品キーの年から適合フォルダを
-    # 選ぶ）。既定年式（2024）以外のビルド出力は bin\ares<年>\ へ分離される
-    # （src/Directory.Build.props）。IJCAD/BricsCAD は net8 単一。
-    $prods = @(
-        @{ Name = "ares";     Sub = "ares\2020"; Proj = "CadPeta.Plugin.Ares";     Tfm = "net48";           Dll = "CadPeta.Plugin.Ares.dll"; AresYear = "2020" },
-        @{ Name = "ares";     Sub = "ares\2023"; Proj = "CadPeta.Plugin.Ares";     Tfm = "net48";           Dll = "CadPeta.Plugin.Ares.dll"; AresYear = "2023" },
-        @{ Name = "ares";     Sub = "ares\2024"; Proj = "CadPeta.Plugin.Ares";     Tfm = "net48";           Dll = "CadPeta.Plugin.Ares.dll" },
-        @{ Name = "ares";     Sub = "ares\2027"; Proj = "CadPeta.Plugin.Ares";     Tfm = "net8.0-windows";  Dll = "CadPeta.Plugin.Ares.dll" },
-        @{ Name = "ijcad";    Sub = "ijcad";     Proj = "CadPeta.Plugin.Ijcad";    Tfm = "net8.0-windows";  Dll = "CadPeta.Plugin.Ijcad.dll" },
-        @{ Name = "bricscad"; Sub = "bricscad";  Proj = "CadPeta.Plugin.Bricscad"; Tfm = "net8.0-windows";  Dll = "CadPeta.Plugin.Bricscad.dll" }
-    )
-    $zipRoot = Join-Path $staging "compat"
+    $zipRoot = Get-DistStagingPath "compat" $staging
     New-CleanDir $zipRoot
-    foreach ($p in $prods) {
-        $proj = Join-Path $root "src\$($p.Proj)\$($p.Proj).csproj"
+    foreach ($p in Get-CompatPackageTargets $dist) {
+        $projectName = [IO.Path]::GetFileNameWithoutExtension($p.Dll)
+        $proj = Join-Path $root "src\$projectName\$projectName.csproj"
         Write-Host "[compat] $($p.Sub) をビルド..." -ForegroundColor Cyan
-        $binBase = "bin"
         $properties = @()
-        if ($p.AresYear) {
+        if ($p.AresYear -and $p.Tfm -eq "net48") {
             $properties += "-p:AresSdkYearNet48=$($p.AresYear)"
-            $binBase = "bin\ares$($p.AresYear)"
         }
-        Invoke-DistBuild $proj $Config $properties
-        $src = Join-Path $root "src\$($p.Proj)\$binBase\$Config\$($p.Tfm)"
-        if (-not (Test-Path $src)) { throw "ビルド出力が無い: $src" }
+        # 収録するターゲットだけをビルドし、出力先は同じ条件で MSBuild から取得する。
+        Invoke-DistBuild $proj $Config (@('-f', $p.Tfm) + $properties)
+        $src = & dotnet msbuild $proj -nologo "-p:Configuration=$Config" "-p:TargetFramework=$($p.Tfm)" @properties -getProperty:TargetDir
+        if ($LASTEXITCODE -ne 0 -or -not $src -or -not (Test-Path -LiteralPath $src -PathType Container)) {
+            throw "ビルド出力が見つかりません ($($p.Sub)): $src"
+        }
         Assert-NoForbidden $src "compat/$($p.Sub)"
         $dst = Join-Path $zipRoot $p.Sub
         New-CleanDir $dst
@@ -284,15 +272,14 @@ function Build-Compat {
         if ($p.Tfm -eq "net48") { Assert-ConsistentAssemblyReferences $dst "compat/$($p.Sub)" }
         if (-not (Test-Path (Join-Path $dst $p.Dll))) { throw "本体 DLL が $($p.Sub) に無い" }
     }
-    # register.ps1／unregister.ps1 と、両者が読み込む compat_common.ps1 は署名対象なので、
-    # 署名後に差し替えない dist_docs.ps1 の外側でここだけが複製する。
-    foreach ($script in "register.ps1", "unregister.ps1", "compat_common.ps1") {
-        Copy-Item (Join-Path $dist "compat\$script") $zipRoot
+    # 署名対象のセットアップ用ファイルは、署名後に差し替える文書と別に複製する。
+    foreach ($file in $DistCompatSetupFiles) {
+        Copy-Item -LiteralPath (Join-Path $dist "compat\$file") -Destination $zipRoot
     }
     Copy-DistDocs "compat" $zipRoot $dist $root | Out-Null
 
     New-Item -ItemType Directory -Force $artifacts | Out-Null
-    $zip = Join-Path $artifacts "CADPeta-CompatCAD-$Version.zip"
+    $zip = Get-DistZipPath "compat" $artifacts $Version
     if (Test-Path $zip) { Remove-Item $zip -Force }
     Compress-Archive -Path "$zipRoot\*" -DestinationPath $zip
     $mb = Get-FileSizeMb $zip
@@ -380,7 +367,7 @@ switch ($Only) {
 Assert-OneBuildPerTarget $staging "staging" @("CadPeta.Acquire.Ares.dll", "CadPeta.Plugin.Ares.dll")
 
 # sign_dist.ps1 が署名の前に照合するため、署名する自作のファイルごとの SHA256 を staging の記録に書く
-$builtTargets = if ($Only -eq "all") { @("bundle", "cli", "gui", "compat") } else { @($Only) }
+$builtTargets = @(Get-DistPackageGroups $Only)
 Write-SignRecord $staging $builtTargets
 
 # 圧縮前 staging の検査だけでは、Compress-Archive の欠落・破損を検出できない。
@@ -390,11 +377,5 @@ $packageVerifier = Join-Path $root "tests\tools\distribution\package_verify.ps1"
 
 # ターゲットごとの zip ファイル名は固定（$Version 付き）なので、今回 -Only で実行した
 # ターゲットに対応する zip だけを manifest の対象に絞り込む
-$zipMap = @{
-    bundle  = Join-Path $artifacts "CADPeta-AutoCAD-$Version.zip"
-    cli     = Join-Path $artifacts "CADPeta-CLI-$Version.zip"
-    gui     = Join-Path $artifacts "CADPeta-GUI-$Version.zip"
-    compat  = Join-Path $artifacts "CADPeta-CompatCAD-$Version.zip"
-}
-$builtZips = $builtTargets | ForEach-Object { $zipMap[$_] }
+$builtZips = $builtTargets | ForEach-Object { Get-DistZipPath $_ $artifacts $Version }
 Write-Manifest $headCommit $builtZips

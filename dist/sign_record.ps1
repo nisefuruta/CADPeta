@@ -6,6 +6,7 @@
 # 記録は staging の直下に置き、zip にするフォルダ(bundle、cli\pkg、gui\pkg、compat)には入れない。
 
 . (Join-Path $PSScriptRoot "staging_files.ps1")
+. (Join-Path $PSScriptRoot "package_layout.ps1")
 
 $SignRecordFileName = "sign-record.json"
 
@@ -13,19 +14,20 @@ function Get-SignRecordPath([string]$Staging) {
     return Join-Path $Staging $SignRecordFileName
 }
 
-# 署名する自作のファイル。PE は CadPeta.*.dll、cadpeta.exe、cadpeta-gui.exe、スクリプトは compat の .ps1。
+# 署名する自作のファイル。PE は CadPeta.*.dll と cadpeta*.exe、スクリプトは compat の .ps1。
 # 第三者の DLL(PdfPig・System.* など)は署名しない(自作かどうかを署名の有無で判定しない)。
 # 返り値は Group(配布物)、Kind(pe か script)、Path(絶対パス)を持つ。
 function Get-SignTargets([string]$Staging, [string[]]$Groups) {
     foreach ($group in $Groups) {
         $pe = switch ($group) {
-            "bundle" { @{ Dir = "bundle\CADPeta.bundle\Contents"; Filter = "CadPeta.*.dll"; Recurse = $true } }
-            "cli"    { @{ Dir = "cli\pkg"; Filter = "cadpeta.exe"; Recurse = $false } }
-            "gui"    { @{ Dir = "gui\pkg"; Filter = "cadpeta-gui.exe"; Recurse = $false } }
-            "compat" { @{ Dir = "compat"; Filter = "CadPeta.*.dll"; Recurse = $true } }
+            "bundle" { @{ Filter = "CadPeta.*.dll"; Recurse = $true } }
+            "cli"    { @{ Filter = "cadpeta.exe"; Recurse = $false } }
+            "gui"    { @{ Filter = "cadpeta-gui.exe"; Recurse = $false } }
+            "compat" { @{ Filter = "CadPeta.*.dll"; Recurse = $true } }
             default  { throw "未知の配布物: $group" }
         }
-        $dir = Join-Path $Staging $pe.Dir
+        $dir = Get-DistStagingPath $group $Staging
+        if ($group -eq "bundle") { $dir = Join-Path $dir "CADPeta.bundle\Contents" }
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
         foreach ($file in @(Get-ChildItem -LiteralPath $dir -File -Filter $pe.Filter -Recurse:$pe.Recurse)) {
             [pscustomobject]@{ Group = $group; Kind = "pe"; Path = $file.FullName }
@@ -108,21 +110,10 @@ function Test-SignRecord([string]$Staging, [string[]]$Groups) {
     return $failures.ToArray()
 }
 
-# 配布物ごとの zip にするフォルダ(staging からの相対パス)
-function Get-SignZipRootRelative([string]$Group) {
-    switch ($Group) {
-        "bundle" { "bundle" }
-        "cli"    { "cli\pkg" }
-        "gui"    { "gui\pkg" }
-        "compat" { "compat" }
-        default  { throw "未知の配布物: $Group" }
-    }
-}
-
 # 配布物 $Group の署名したファイルの、zip の根からの相対パス(/ 区切り)→ 記録した署名済みの SHA256 の表。
 # 署名済みの値が記録に無いファイルがあれば例外にする(zip を作る前に、すべて署名して記録してあること)。
 function Get-SignedZipExpectations([string]$Staging, [string]$Group) {
-    $root = Get-SignZipRootRelative $Group
+    $root = Get-DistStagingRelativePath $Group
     $expected = [ordered]@{}
     foreach ($entry in @(Read-SignRecord $Staging | Where-Object { $_.group -eq $Group })) {
         if (-not $entry.signed) { throw "署名済みの値が記録に無い(署名していない): $($entry.path)" }

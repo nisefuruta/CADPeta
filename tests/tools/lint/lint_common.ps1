@@ -14,12 +14,20 @@ function Resolve-LintScope([string[]]$Folder, [string]$Root) {
     }
 }
 
-# フォルダの下の .ps1 を再帰で集める。作業の出力のフォルダ(artifacts、staging)と、Python の仮想環境(.venv)、ビルドの出力(bin、obj)には入らない。
-# 他の試験がその中に作業フォルダを作っては削除するので、-Recurse でたどると途中でフォルダが消えて失敗する。
+# フォルダの下の .ps1 を再帰で集める。Git のリポジトリの中では、Git が無視しているもの（作業の出力、退避したコピー、Python の仮想環境、
+# ビルドの出力）を除く。ソースかどうかの定義は .gitignore だけに置く。Git は無視するフォルダに入らないので、
+# 他の試験がその中で作業フォルダを作って削除しても影響を受けない。リポジトリの外（試験の一時フォルダなど）では、すべて集める。
 function Get-ScriptFiles([string]$Directory) {
-    Get-ChildItem -LiteralPath $Directory -Filter '*.ps1' -File
-    foreach ($child in (Get-ChildItem -LiteralPath $Directory -Directory)) {
-        if ($child.Name -in @('artifacts', 'staging', '.venv', 'bin', 'obj')) { continue }
-        Get-ScriptFiles $child.FullName
+    $inside = & git -C $Directory rev-parse --is-inside-work-tree 2>$null
+    if ($LASTEXITCODE -ne 0 -or $inside -ne 'true') { return Get-ChildItem -LiteralPath $Directory -Filter '*.ps1' -File -Recurse }
+    $encoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $paths = (& git -C $Directory ls-files -z --cached --others --exclude-standard -- '*.ps1') -join ''
+        if ($LASTEXITCODE -ne 0) { throw "Git のファイルの一覧を取得できません: $Directory" }
     }
+    finally { [Console]::OutputEncoding = $encoding }
+    # 一覧には、削除してまだコミットしていないファイルも載る
+    $paths -split "`0" | Where-Object { $_ } | ForEach-Object { Join-Path $Directory $_ } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | ForEach-Object { Get-Item -LiteralPath $_ }
 }

@@ -41,6 +41,8 @@ dist/artifacts/
 # あり、公開リポ（GitHub）へは絶対に含めない（抽出は dist/extract_vendor_refs.ps1）
 lib/vendor-refs/
 lib/CADPeta-vendor-refs.zip
+lib/.vendor-refs-*/
+lib/.vendor-refs.lock
 
 # Java（PdfBoxProbe。jar の取得手順は phase0/tools/PdfBoxProbe/README.md）
 phase0/tools/PdfBoxProbe/lib/

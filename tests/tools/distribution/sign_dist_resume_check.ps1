@@ -99,10 +99,15 @@ function Write-Text([string]$Path, [string]$Text) {
 }
 
 # dist のスクリプトと、4 つの配布物の staging(同じ内容の Core.dll が 3 つ、系列で違う Plugin.Acad.dll、exe、.ps1)と記録を作る。
-function New-SigningFixture([string]$Name) {
+function New-SigningFixture([string]$Name, [switch]$WithoutPackageVerifier) {
     $fixture = Join-Path $work $Name
     $dist = Join-Path $fixture 'dist'
     foreach ($file in @(Get-ChildItem -LiteralPath $DistSource -File -Filter '*.ps1')) { Write-Text (Join-Path $dist $file.Name) ([IO.File]::ReadAllText($file.FullName)) }
+    $compatLayout = 'compat\compat_products.ps1'
+    $compatLayoutSource = Join-Path $DistSource $compatLayout
+    if (Test-Path -LiteralPath $compatLayoutSource -PathType Leaf) {
+        Write-Text (Join-Path $dist $compatLayout) ([IO.File]::ReadAllText($compatLayoutSource))
+    }
     $staging = Join-Path $dist 'staging'
     $contents = Join-Path $staging 'bundle\CADPeta.bundle\Contents'
     foreach ($tfm in 'net48', 'net8', 'net10') {
@@ -124,9 +129,11 @@ function New-SigningFixture([string]$Name) {
         Write-Text (Join-Path $fixture $doc[0]) $doc[1]
         Write-Text (Join-Path $cli (Split-Path -Leaf $doc[0])) $doc[1]
     }
-    Write-Text (Join-Path $fixture 'tests\tools\distribution\package_verify.ps1') ([IO.File]::ReadAllText((Join-Path $repo 'tests\tools\distribution\package_verify.ps1')))
-    # package_verify.ps1 は SHA256 を試験の補助(test_helpers.ps1)で求める
-    Write-Text (Join-Path $fixture 'tests\tools\common\test_helpers.ps1') ([IO.File]::ReadAllText((Join-Path $repo 'tests\tools\common\test_helpers.ps1')))
+    if (-not $WithoutPackageVerifier) {
+        Write-Text (Join-Path $fixture 'tests\tools\distribution\package_verify.ps1') ([IO.File]::ReadAllText((Join-Path $repo 'tests\tools\distribution\package_verify.ps1')))
+        # package_verify.ps1 は SHA256 を試験の補助(test_helpers.ps1)で求める。
+        Write-Text (Join-Path $fixture 'tests\tools\common\test_helpers.ps1') ([IO.File]::ReadAllText((Join-Path $repo 'tests\tools\common\test_helpers.ps1')))
+    }
     Write-Text (Join-Path $dist 'artifacts\manifest.txt') "HEAD: 0000000`r`nConfig: Release`r`nVersion: 1.0.0`r`n"
     # 記録は試験する版の Write-SignRecord で作る(関数の名前が版で同じなので、試験のプロセスに読み込まず、子プロセスで呼ぶ)
     [void](Invoke-RecordScript $fixture "Write-SignRecord `$env:CP_STAGING @('bundle', 'cli', 'gui', 'compat')")
@@ -222,6 +229,23 @@ try {
     Assert-Check ($r.Ok -and (Test-AllSigned $f)) "止まらない実行: すべて署名する$(if (-not $r.Ok) { "($($r.Text))" })"
     Assert-Check ($r.Signed -eq 7) "止まらない実行: 同じ内容のファイルは代表だけを署名する(署名 $($r.Signed) 件、組 7 件)"
     Assert-Check ((Invoke-SignDist $f $all).Signed -eq 0) "止まらない実行: 再実行は何も署名しない"
+
+    # 正常な CLI 用 staging で通常の署名計画を表示し、配布先の状態を保つ。
+    $f = New-SigningFixture 'valid-rezip-plan' -WithoutPackageVerifier
+    $before = Format-FolderListing (Get-FolderListing $f)
+    $plan = Invoke-SignDist $f @{ Only = 'cli'; WhatIf = $true }
+    Assert-Check ($plan.Ok -and $plan.Signed -eq 0 -and $plan.Text -match '秘密鍵で署名 1 件') "正常な staging: ZIP 検査スクリプトなしで署名計画を表示する ($($plan.Text))"
+    Assert-Check ($before -eq (Format-FolderListing (Get-FolderListing $f))) '正常な staging: 署名計画を表示してもファイルが変化しない'
+
+    # 同じ配布版でも、旧 staging に現行の年式の DLL が無ければ署名も ZIP の差し替えもしない。
+    $f = New-SigningFixture 'stale-compat'
+    $zip = Join-Path $f 'dist\artifacts\CADPeta-CompatCAD-1.0.0.zip'
+    Write-Text $zip 'previous package'
+    $before = Get-StagingListingText $f
+    $plan = Invoke-SignDist $f @{ Only = 'compat'; WhatIf = $true }
+    $actual = Invoke-SignDist $f @{ Only = 'compat' }
+    Assert-Check (-not $plan.Ok -and -not $actual.Ok -and $actual.Text -match 'ares/2022/CadPeta\.Plugin\.Ares\.dll') '旧 staging: 署名計画と実行が不足する年式を検出する'
+    Assert-Check ($actual.Signed -eq 0 -and $before -eq (Get-StagingListingText $f) -and [IO.File]::ReadAllText($zip) -eq 'previous package') '旧 staging: 署名対象・記録・既存 ZIP は変化しない'
 
     # 1. 代表の署名の後の複製の失敗(複製先を読み取りの共有だけで開いておく)
     $f = New-SigningFixture 'copy-failure'

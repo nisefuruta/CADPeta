@@ -8,6 +8,9 @@ rem an exclamation mark in a path would be removed by delayed expansion.
 setlocal EnableExtensions DisableDelayedExpansion
 set "PS1=%~dp0register.ps1"
 set "PSEXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+rem From a 32-bit cmd, System32 is redirected to SysWOW64 and a 32-bit PowerShell reads HKLM through WOW6432Node,
+rem so it cannot find the 64-bit ARES. Sysnative (present only in a 32-bit process) reaches the 64-bit PowerShell.
+if exist "%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe" set "PSEXE=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 
 if not exist "%PS1%" (
   echo [ERROR] register.ps1 not found next to this script: "%PS1%"

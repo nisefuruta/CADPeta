@@ -84,16 +84,14 @@
     <IjcadBinDir Condition="'$(IjcadBinDir)' == '' And Exists('$(CadPetaVendorRefs)\ijcad\GcDbMgd.dll')">$(CadPetaVendorRefs)\ijcad</IjcadBinDir>
     <IjcadBinDir Condition="'$(IjcadBinDir)' == ''">C:\Program Files\ITJP\IJCAD 2026 PRO</IjcadBinDir>
 
-    <!-- ARES net48 スロットの SDK 年式。ARES は net48 世代でも年式ごとに SDK のアセンブリ名が
-         異なる（下表）ため、同じ net48 でも年式別のペイロードを組む。既定は 2024 で日常ビルドの
-         挙動を変えず、dist が -p:AresSdkYearNet48=2020/2023 で旧年式を組む。
-         年式→DLL版サフィックスの対応は本表だけが持つ（2026-07-21 本機の実 BIN で確認）。
-         2022 は本体・SDK 未入手のため未登載（BIN は 2023 と同名 DLL だが FxCoreMgd の埋め込み
-         版数が異なる見込みで、実物照合まで対応を宣言しない） -->
+    <!-- ARES net48 スロットの SDK 年式。ホストが提供するアセンブリを参照して年式別にビルドする。
+         2022 と 2023 はファイル名が同じでも別の SDK を参照する。既定は 2024。 -->
     <CadPetaAresDefaultSdkYear>2024</CadPetaAresDefaultSdkYear>
     <AresSdkYearNet48 Condition="'$(AresSdkYearNet48)' == ''">$(CadPetaAresDefaultSdkYear)</AresSdkYearNet48>
+    <AresNet48DllVer Condition="'$(AresSdkYearNet48)' == '2026'">25.5_17</AresNet48DllVer>
+    <AresNet48DllVer Condition="'$(AresSdkYearNet48)' == '2025'">24.7_17</AresNet48DllVer>
     <AresNet48DllVer Condition="'$(AresSdkYearNet48)' == '2024'">23.1_16</AresNet48DllVer>
-    <AresNet48DllVer Condition="'$(AresSdkYearNet48)' == '2023'">4.03_15</AresNet48DllVer>
+    <AresNet48DllVer Condition="'$(AresSdkYearNet48)' == '2022' Or '$(AresSdkYearNet48)' == '2023'">4.03_15</AresNet48DllVer>
     <AresNet48DllVer Condition="'$(AresSdkYearNet48)' == '2020'">4.03_14</AresNet48DllVer>
     <!-- ARES の SDK を参照するプロジェクト。年式ごとに作り分けるのはこの 2 つだけで、参照される共通のプロジェクトは年式に依らず
          同じ出力にする（年式ごとに別の中間フォルダで作ると、DLL に書き込まれるパスが変わって中身が別になり、署名の回数が増える）。

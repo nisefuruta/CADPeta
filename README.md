@@ -19,7 +19,7 @@ CAD 図面をドキュメントの説明図として使う方法として、2000
 ## 対応環境
 
 - **AutoCAD** 2024 / 2025 / 2026 / 2027（実行基盤: 2024 以前 = .NET Framework 4.8、2025・2026 = .NET 8、2027 = .NET 10）
-- **互換 CAD** ARES Standard 2020 / 2023 / 2024 / 2027、IJCAD 2026 PRO、BricsCAD V26（v1.1.0 は IJCAD と BricsCAD の実機で確かめていません）
+- **互換 CAD** ARES Standard／Commander 2020・2022・2023・2024・2025・2026・2027、IJCAD 2026 PRO、BricsCAD V26。ARES 2022・2025・2026 は配布物と登録処理を検査済みで、CAD 上での `PETA` の動作は未確認です。
 - **Office** Word / Excel / PowerPoint（Windows デスクトップ版）
 - **OS** Windows 11
 - コマンドライン版 `cadpeta.exe` は CAD のインストールを必要としません
@@ -63,7 +63,7 @@ CAD 図面をドキュメントの説明図として使う方法として、2000
 - 必要環境は .NET SDK（10 系）。AutoCAD 版プラグインと CLI は CAD 本体をインストールしなくてもビルドできます（AutoCAD 参照は NuGet の compile 専用）。
 - **AutoCAD 版・CLI・コア一式だけをビルド**: `dotnet build CadPeta.Core.slnf`
 - **全体（互換 CAD 含む）とテストのビルド**: `dotnet build CadPeta.sln`。互換 CAD（ARES / IJCAD / BricsCAD）のプラグインは各社 SDK（本体インストール）の参照 DLL を必要とします。
-- 本体をアンインストールしても、別マシンでも互換プラグインをビルドし続けたい場合は、各社の参照 DLL を `lib/vendor-refs/{bricscad,ijcad,ares/2020,ares/2023,ares/2024,ares/2027}/` へ退避してください。存在すればそちらが本体より優先されます（`lib/vendor-refs/` は Git 管理外。ベンダー SDK の再配布可否は各社ライセンスに従うこと）。
+- 本体が無い端末で互換プラグインをビルドするには、各社の参照 DLL を `lib/vendor-refs/bricscad/`、`lib/vendor-refs/ijcad/`、`lib/vendor-refs/ares/<版>/` に置きます。参照 DLL は本体より優先されます。`lib/vendor-refs/` は Git 管理外です。
 - 配布物の組み立ては `dist/build_dist.ps1`、コード署名は `dist/sign_dist.ps1`。
 
 ## ドキュメント

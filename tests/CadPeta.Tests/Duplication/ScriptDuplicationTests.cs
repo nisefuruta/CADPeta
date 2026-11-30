@@ -81,6 +81,40 @@ public sealed class ScriptDuplicationTests
         }
     }
 
+    // 作業の出力のフォルダは名前が決まっていないので、名前ではなく、Git が無視しているかどうかで除く
+    [Fact]
+    public void lintはGitが無視するフォルダのps1を調べない()
+    {
+        using var folder = GitFolderWithIgnoredCopy();
+        Assert.DoesNotContain(Find(folder.Path), each => each.Kind == "SAMENAME");
+    }
+
+    [Fact]
+    public void lintはGitにまだ追加していないps1も調べる()
+    {
+        using var folder = GitFolderWithIgnoredCopy();
+        File.WriteAllText(folder.File("日本語 b.ps1"), "function Copied { return 1 }\n");
+        Assert.Equal("Copied", Assert.Single(Find(folder.Path), each => each.Kind == "SAMENAME").Names);
+    }
+
+    private static TempFolder GitFolder(string ignored)
+    {
+        var folder = new TempFolder();
+        var init = ProcessRunner.Run("git", new[] { "init", "--quiet", folder.Path }, Timeout, new System.Text.UTF8Encoding(false));
+        Assert.True(init.ExitCode == 0, init.Error);
+        File.WriteAllText(folder.File(".gitignore"), ignored);
+        return folder;
+    }
+
+    private static TempFolder GitFolderWithIgnoredCopy()
+    {
+        var folder = GitFolder("*.bak");
+        File.WriteAllText(folder.File("a.ps1"), "function Copied { return 1 }\n");
+        Directory.CreateDirectory(folder.File("old.bak"));
+        File.WriteAllText(Path.Combine(folder.File("old.bak"), "a.ps1"), "function Copied { return 1 }\n");
+        return folder;
+    }
+
     [Fact]
     public void distとtests_toolsのps1に同じ名前の関数が2つ以上のファイルにない()
     {
@@ -215,7 +249,7 @@ public sealed class ScriptDuplicationTests
     [Fact]
     public void ps1の重複の検査は同じ名前と本体が同じ関数を見つけ別の名前で本体が違う関数とコメントだけの違いと短い関数と仮想環境は区別する()
     {
-        using var folder = new TempFolder();
+        using var folder = GitFolder(".venv/");
         const string body = "param([int]$A) $total = 0; foreach ($i in 1..$A) { if ($i % 2 -eq 0) { $total += $i } else { $total -= 1 } }; return $total";
         File.WriteAllText(folder.File("a.ps1"), "function Sum-Even {\n  " + body + "\n}\nfunction Same-Name { param($X) return $X + 1 }\n");
         // 別のファイルに、同じ名前の関数(本体は違う)と、名前が違うが本体が同じ関数(コメントと改行の違いは無視する)。

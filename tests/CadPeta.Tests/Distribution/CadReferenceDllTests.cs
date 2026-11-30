@@ -31,15 +31,6 @@ public sealed class CadReferenceDllTests
         Assert.True(accepted.Length == 0, "配布物の検査が拒否しない参照の DLL: " + string.Join(", ", accepted));
     }
 
-    // 互換 CAD の参照 DLL を開発機の間で運ぶ dist/extract_vendor_refs.ps1 の一覧（年式の版の付いた実際の名前）も拒否する
-    [Fact]
-    public void 参照DLLの取り出しの一覧の名前も配布物の検査が拒否する()
-    {
-        var accepted = AcceptedByCheck(VendorReferenceFiles());
-
-        Assert.True(accepted.Length == 0, "配布物の検査が拒否しない参照の DLL: " + string.Join(", ", accepted));
-    }
-
     // 禁止のパターン（TD_Mgd_*.dll など）を広げすぎて、配布する自作の DLL まで拒否しないこと
     [Fact]
     public void 自作のDLLは配布物の検査が拒否しない()
@@ -71,15 +62,6 @@ public sealed class CadReferenceDllTests
             Timeout, new Dictionary<string, string> { ["CP_SCRIPT"] = script, ["CP_DLLS"] = string.Join("|", dllNames) });
         Assert.True(result.ExitCode == 0, result.Output + result.Error);
         return result.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-    }
-
-    static string[] VendorReferenceFiles()
-    {
-        string text = File.ReadAllText(Path.Combine(RepositoryPaths.Root(), "dist", "extract_vendor_refs.ps1"));
-        var names = Regex.Matches(text, @"Files = @\(([^)]*)\)").Cast<Match>()
-            .SelectMany(m => Regex.Matches(m.Groups[1].Value, @"""([^""]+\.dll)""").Cast<Match>().Select(n => n.Groups[1].Value)).ToArray();
-        Assert.NotEmpty(names);
-        return names;
     }
 
     // src のプロジェクトが作る自作の DLL の名前（プロジェクトのファイル名と同じアセンブリ名）

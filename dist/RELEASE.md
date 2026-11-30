@@ -53,17 +53,23 @@ pwsh -NoProfile -File dist/build_dist.ps1 -Only all -Version X.Y.Z
 `dist/staging/`（未署名 PE）、`dist/artifacts/*.zip`（未署名）、`manifest.txt`（HEAD と SHA-256）を出力する。
 `dist/staging/sign-record.json` には、署名する自作のファイルごとの SHA-256 を記録する（署名の段で照合する）。
 
-互換 CAD 本体が無い端末でビルドする場合は、先に参照 DLL キャッシュを用意する:
+互換 CAD 本体が無い端末では、ビルド前に参照 DLL を `lib/vendor-refs/` に用意する。
+ARES は `lib/vendor-refs/ares/<版>/` に年式ごとの `TD_Mgd` と `FxCoreMgd` を置く。
+必要な年式は `dist/compat/README-compat.txt`、参照 DLL の名前は `src/Directory.Build.props` を参照する。
+2022 と 2023 はファイル名が同じでもアセンブリの版が異なるため、それぞれの年式の DLL を使う。
 
-1. 本体のある端末で `pwsh -NoProfile -File dist/extract_vendor_refs.ps1` を実行 →
-   `lib/CADPeta-vendor-refs.zip`（互換 CAD の compile 専用参照 DLL 9 件）。
-2. その zip をビルド端末の `<repo>/lib/vendor-refs/` へ展開する（**GitHub 経由で運ばない**。各社 SDK
-   ライセンス下の私的コピー）。`src/Directory.Build.props` がキャッシュを本体より優先して参照する。
+`dist/extract_vendor_refs.ps1` は、ARES 2024、2027、IJCAD、BricsCAD の参照 DLL を更新する。
+抽出端末にも、参照情報を読み取るための .NET SDK が必要になる。
+手動で追加した対応年式の参照 DLL は保持し、転送用 ZIP にも収録する。
+コピー元に必要な DLL が揃ってからキャッシュを更新する。
+参照 DLL を端末間で移すときは各社 SDK のライセンスに従い、GitHub や CADPeta の配布物には含めない。
 
 ## 2. 署名（署名端末）
 
-ビルド端末から `dist/`（`dist/staging/` を含む）を署名端末へ運ぶ。再ビルドは不要（署名は staging の
-PE を対象にする）。署名する前に `-WhatIf` で、署名する対象と照合の結果を確かめられる（秘密鍵を使わず、何も変えない）:
+組み立てに使った `dist/`（`dist/staging/` を含む）の `sign_dist.ps1` を実行する。
+`sign_dist.ps1` は自分と同じフォルダにある `staging/` と `artifacts/` を使う。
+別の作業領域で組み立てた場合は、その領域のスクリプトのパスを指定する。
+署名前に `-WhatIf` で、staging の必須ファイルと署名対象を確かめる。
 
 ```
 pwsh -NoProfile -File dist/sign_dist.ps1 -Only all -Version X.Y.Z -WhatIf
@@ -75,16 +81,15 @@ YubiKey を挿して次を実行すると、計画を表示してから確認を
 pwsh -NoProfile -File dist/sign_dist.ps1 -Only all -Version X.Y.Z
 ```
 
-`CadPeta.*.dll`、`cadpeta.exe`、`cadpeta-gui.exe`、および互換 CAD の `register.ps1`／`unregister.ps1` を
-署名する（第三者 DLL と `install.bat`／`uninstall.bat` は対象外。`.bat` は Authenticode の署名機構が
-Windows に無い）。PE も `.ps1` も `signtool` で署名し、いずれも拇印一致とタイムスタンプを検証した
-うえで `dist/artifacts/` の zip を署名済みで作り直す。既定の拇印は slot 9c
+署名対象は、`CadPeta.*.dll`、`cadpeta.exe`、`cadpeta-gui.exe`、互換 CAD の `.ps1`。
+`signtool` で署名したファイルの拇印とタイムスタンプを検証し、ZIP へ詰め直す。
+ZIP の SHA-256 は `dist/artifacts/manifest.txt` に記録する。既定の拇印は slot 9c
 （`A4850D199DDC8851E3795554C9616B499FC89E36`）、タイムスタンプは DigiCert。
 
 再 zip の前に、署名しない同梱ファイル（`README-*.txt`、`install.bat`／`uninstall.bat`、`LICENSE`、
 `THIRD-PARTY-NOTICES.txt`、信頼登録ファイル）を `dist/` 配下の複製元の現在の内容へ差し替える。
 差し替えたファイルは `[sign] 同梱文書を差し替え` として表示し、`manifest.txt` にも差替え元の HEAD
-とともに記録する。署名済みの PE と `register.ps1`／`unregister.ps1` には触れない。
+とともに記録する。署名済みのファイルは、組み立てた staging のものを使う。
 
 署名の途中で YubiKey が一過性のエラー（`SignerSign() failed`、`0x8010001f` 等）を返しても、
 未署名のファイルだけを対象に既定 3 回まで試行を繰り返す（`-RetryCount` で変えられる）。
@@ -101,7 +106,7 @@ staging のファイルはその場で書き換えない。署名は `dist/stagi
 同じコマンドを実行すれば続きから再開できる。電源断と OS のクラッシュでは、名前の変更がディスクに書かれたかを
 保証しないので、`build_dist.ps1` で staging を作り直してから署名し直す。
 
-zip は一時の名前で作り、zip を作る直前の staging と作った zip の中の署名したファイル（DLL・exe・.ps1）が、記録した署名済みの値と一致してから
+zip は一時の名前で作り、zip を作る直前の staging と作った zip の中の署名したファイルが、記録した署名済みの値と一致してから
 成功の名前にする。一致しなければ、成功の名前の zip を残さずに止まる（検証の後に、staging のファイルが同じ署名者の別の版へ置き換えられた場合）。
 
 同じ staging に対して `sign_dist.ps1` を同時に実行することはできない。実行の間は `dist/staging/sign.lock` を

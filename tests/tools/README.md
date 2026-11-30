@@ -246,7 +246,7 @@ accoreconsole の強制終了が FileDialog=0 を残し、scr の setvar がプ�
 終了時にほかの AutoCAD が動いていれば、戻さずに記録を残して失敗にする。
 開始時にあったキーが試験中に消えていれば、記録から戻したうえで失敗にして記録を残す（試験も AutoCAD もキーを消すことは確かめられていないので、
 原因を調べるため）。原因を調べたら `cad_reg_restore.ps1` をもう一度実行すると、一致を確かめて記録を消す。
-CADPeta のインストール先（`%APPDATA%\Autodesk\ApplicationPlugins\CADPeta.bundle` と .old・.new、ARES の `%AppData%\ARES Standard Edition x64\CADPeta`）は、
+CADPeta のインストール先（`%APPDATA%\Autodesk\ApplicationPlugins\CADPeta.bundle` と .old・.new、ARES の `%AppData%\ARES Standard Edition x64\CADPeta` と `%AppData%\ARES Commander Edition x64\CADPeta`）は、
 ファイルの名前と内容の SHA256 を試験の前に記録し、試験の後に比べる。更新時刻とサイズは比べない（利用者の AutoCAD やほかのセッションが
 bundle を移しただけでも変わる）。インストール先は戻さず、違いがあれば失敗にする（互換 CAD の試験も同じ）。
 記録と前後の比較は 1 系統にしてある（`common/test_helpers.ps1`）。ハッシュは `Get-FileSha256Shared` だけで求め、一覧は `Get-FolderListing`（ファイルとフォルダの名前と、
@@ -271,13 +271,13 @@ accoreconsole は、作業ディレクトリを試験の作業フォルダにし
 
 - 読み込む DLL は、製品が暗黙に信頼するフォルダ（ARES は `%AppData%\ARES Standard Edition x64`）の下に
   実行ごとのフォルダを作ってコピーし、終了時に削除する。これで「信頼できるフォルダにありません」の確認の画面が出ない。
-- ARES 2024 以降は、インストール済みの CADPeta の自動読み込みの登録（`HKCU\Software\Graebert GmbH\ARES Standard <版>\Applications\CADPeta`）を
-  起動の前に `%LOCALAPPDATA%\CadPeta-e2e\autoload-backup\<製品>.reg` へ書き出して外し、終了時（エラー・中断を含む）に戻して一致を確かめる。
+- インストール済みの CADPeta の自動読み込みの登録は、ARES では profile.xml のスタートアップ（applications の `load_cadpeta.lsp`）にある。
   登録が残っていると、試験はビルドした DLL ではなくインストール済みの DLL を試験してしまう。
-  ARES 2023 以前は、profile.xml のスタートアップ（applications の `load_cadpeta.lsp`）に登録がある。
   ARES は終了時に profile.xml を書き直し、最後に読み込んだ DLL のフォルダ（`lastapploadfolder`）などを残すので、全部の版で、起動の前に
-  profile.xml の全体を `%LOCALAPPDATA%\CadPeta-e2e\autoload-backup\<製品>.profile` へコピーし（2023 以前はそのあとで登録の項目を外し）、
-  終了時にコピーのバイト列へ戻して一致を確かめる。登録を外す処理は、配布物の unregister.ps1 と同じ関数（dist/compat/compat_common.ps1）を使う。
+  profile.xml の全体を `%LOCALAPPDATA%\CadPeta-e2e\autoload-backup\<製品>.profile` へコピーし（そのあとで登録の項目を外し）、
+  CADPeta 1.1.0 までの install.bat が ARES 2024 以降に書いたレジストリの登録（`HKCU\Software\Graebert GmbH\ARES Standard <版>\Applications\CADPeta`）が
+  残っていれば、それも起動の前に `%LOCALAPPDATA%\CadPeta-e2e\autoload-backup\<製品>.reg` へ書き出して外す。どちらも終了時（エラー・中断を含む）に
+  バックアップのバイト列へ戻して一致を確かめる。登録を外す処理は、配布物の unregister.ps1 と同じ関数（dist/compat/compat_common.ps1）を使う。
   前回のバックアップが残っていれば実行を中止するので、`powershell -File tests\tools\common\compat_autoload_restore.ps1 -Product Ares2027` で戻してから実行する（`-WhatIf` を付けると、戻すものを表示するだけ）。
   ARES が動いている間は、試験の終了時も `compat_autoload_restore.ps1` も戻さずにバックアップを残す（ARES は終了時にメモリ上の設定で profile.xml とレジストリを書き直すため）。ARES を終了してから戻す。
   バックアップは一時の名前（`.partial`）で作り終えてから正式の名前に変えるので、作る途中で失敗しても、次の実行を止めるバックアップは残らない。

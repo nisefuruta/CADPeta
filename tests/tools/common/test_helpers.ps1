@@ -40,7 +40,7 @@ function New-AcadE2ePlan([string]$Name, [string]$Output, [string[]]$More = @()) 
 # 互換 CAD（ARES・IJCAD・BricsCAD）を COM で起動する試験の計画
 function New-CompatE2ePlan([string]$Name, [string]$Product, [string]$Output, [string[]]$More = @()) {
     New-ChangePlan "$Product の自動読み込みの登録と設定" "$Name を実行し、登録と profile.xml を試験の間だけ外して戻す" (@(
-            "$Product を起動する。インストール済みの CADPeta の自動読み込みの登録（レジストリ、ARES 2023 以前は profile.xml）を外し、",
+            "$Product を起動する。インストール済みの CADPeta の自動読み込みの登録（レジストリ、ARES は profile.xml）を外し、",
             '  %LOCALAPPDATA%\CadPeta-e2e\autoload-backup に保存して、CAD の終了後に戻す。ARES は全部の版で profile.xml を保存して元のバイト列へ戻す',
             'ARES は試験する DLL を %AppData%\ARES Standard Edition x64 の下の作業用のフォルダへコピーし、終了後に削除する',
             'FILEDIA・OSMODE などは試験の間だけ変え、終了時に戻す（TRUSTEDPATHS と SECURELOAD は変えない）',
@@ -51,11 +51,14 @@ function New-CompatE2ePlan([string]$Name, [string]$Product, [string]$Output, [st
 # CADPeta のインストール先。AutoCAD 版の bundle（install.bat が途中で残す .old と .new を含む）と、互換 CAD 版の register.ps1 が
 # ARES の信頼するフォルダへ置く配置フォルダ。E2E は試験の前後でこの内容が変わらないことを確かめる（Save-RecordBaseline と Compare-RecordBaseline）。
 function Get-CadPetaInstallRoots {
+    # ARES の製品と %AppData% のフォルダは、配布物の register.ps1・unregister.ps1 と同じ定義（compat_common.ps1）から作る。
+    # 関数の中で読み込むので、定義はこの関数の中だけで使われる
+    . (Join-Path $PSScriptRoot '..\..\..\dist\compat\compat_common.ps1')
     @(
         (Join-Path $env:APPDATA 'Autodesk\ApplicationPlugins\CADPeta.bundle'),
         (Join-Path $env:APPDATA 'Autodesk\ApplicationPlugins\CADPeta.bundle.old'),
-        (Join-Path $env:APPDATA 'Autodesk\CADPeta.bundle.new'),
-        (Join-Path $env:APPDATA 'ARES Standard Edition x64\CADPeta'),
+        (Join-Path $env:APPDATA 'Autodesk\CADPeta.bundle.new')
+    ) + @($aresEditions | ForEach-Object { Get-AresAppRoot (New-CompatContext $compatDefaultAppName '') $_ }) + @(
         # 試験が DLL と LISP をコピーする信頼済みのフォルダ（コピーしたものを削除した後に、元のままであることを確かめる）
         $CadPetaTrustedDotnetFolder,
         $CadPetaTrustedLispFolder

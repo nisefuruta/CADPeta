@@ -36,7 +36,7 @@ public sealed class ScriptConfirmTests
     {
         { "tests/tools/regression/cad_reg_restore.ps1", "pwsh", "", "戻した内容: " },
         { "tests/tools/common/compat_autoload_restore.ps1", "powershell", "-Product Ares2020", "自動読み込みの登録を戻しました|戻さずにバックアップを残した" },
-        { "dist/sign_dist.ps1", "pwsh", "-Only cli -Thumbprint 0000000000000000000000000000000000000000 -NoTimestamp", "signtool.exe が見つからない" },
+        { "dist/sign_dist.ps1", "pwsh", "-Only cli -Thumbprint 0000000000000000000000000000000000000000 -NoTimestamp -NoReZip", "signtool.exe が見つからない" },
     };
 
     /// <summary>PowerShell で CADPETA_TEST_ で始まる環境変数を読む形($env:、Env: のドライブ、GetEnvironmentVariable)。</summary>
@@ -100,7 +100,7 @@ public sealed class ScriptConfirmTests
         { "tests/tools/regression/window_ucs_regression.ps1", "pwsh", "-Ver 2026 -OutRoot {box}\\out" },
         { "tests/tools/regression/cad_reg_restore.ps1", "pwsh", "" },
         { "tests/tools/common/compat_autoload_restore.ps1", "powershell", "-Product Ares2020" },
-        { "dist/sign_dist.ps1", "pwsh", "-Only cli -Thumbprint 0000000000000000000000000000000000000000 -NoTimestamp" },
+        { "dist/sign_dist.ps1", "pwsh", "-Only cli -Thumbprint 0000000000000000000000000000000000000000 -NoTimestamp -NoReZip" },
     };
 
     [Theory]
@@ -224,14 +224,11 @@ public sealed class ScriptConfirmTests
                 // sign_dist は自分のフォルダの staging を署名するので、スクリプトを試験のフォルダへ複製し、作ったときの記録のある staging を置く
                 var dist = System.IO.Path.Combine(Path, "dist");
                 Directory.CreateDirectory(dist);
-                foreach (var name in new[] { "sign_dist.ps1", "dist_docs.ps1", "sign_record.ps1", "script_confirm.ps1", "staging_files.ps1" })
+                foreach (var name in new[] { "sign_dist.ps1", "package_layout.ps1", "dist_docs.ps1", "sign_record.ps1", "script_confirm.ps1", "staging_files.ps1" })
                     File.Copy(System.IO.Path.Combine(RepositoryPaths.Root(), "dist", name), System.IO.Path.Combine(dist, name));
                 var pkg = System.IO.Path.Combine(dist, "staging", "cli", "pkg");
                 Directory.CreateDirectory(pkg);
                 File.WriteAllText(System.IO.Path.Combine(pkg, "cadpeta.exe"), "unsigned");
-                // sign_dist は zip の名前の版を build_dist が書いた manifest.txt から読む
-                Directory.CreateDirectory(System.IO.Path.Combine(dist, "artifacts"));
-                File.WriteAllText(System.IO.Path.Combine(dist, "artifacts", "manifest.txt"), "HEAD: 0000000\r\nConfig: Release\r\nVersion: 1.0.1\r\n");
                 var write = ProcessRunner.RunPowerShell("pwsh",
                     new[] { "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; . $env:CP_SIGN_RECORD; Write-SignRecord $env:CP_STAGING @('cli')" },
                     Timeout,

@@ -1,9 +1,7 @@
 # dist_docs.ps1: 配布 zip へ入れる「署名しない同梱ファイル」の定義と複製。
 # build_dist.ps1（組立時）と sign_dist.ps1（署名後の再 zip 時）が同じ定義を使う。
 #
-# ここに載せてよいのは Authenticode 署名を持たないファイルだけである。署名済みの PE と
-# 互換 CAD の register.ps1／unregister.ps1 を混ぜると、署名済みバイト列を複製元の未署名
-# バイト列で上書きしてしまう。
+# ここに載せるのは Authenticode 署名を持たないファイルだけ。署名対象のファイルは、組み立てから得たものを使う。
 
 # staging のファイルの置き換え（Copy-StagingFileSynced、Move-StagingFileReplacing）
 . (Join-Path $PSScriptRoot "staging_files.ps1")
